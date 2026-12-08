@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<HTML>
+  <HEAD>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Southwestern Colorado Flood Vulnerability &amp; Watershed Delineation</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://js.arcgis.com/5.1/esri/themes/light/main.css" />
+  <script type="module" src="https://js.arcgis.com/5.1/"></script>
+</HEAD>
+  <BODY>
+    <div class="container">
+      <header>
+        <img src="Pagosa.png" style="display: block; margin: 0 auto;" width="1500px" height="80px" alt="San Juan River Valley"> 
+      </header>
+     <aside class="sidebar-l"> 
+        Layer Visibility 
+        <div class="sidebar-l-top"> 
+          <arcgis-layer-list reference-element="myMap"></arcgis-layer-list> 
+        </div> 
+        Legend 
+        <div class="sidebar-l-bottom"> 
+          <arcgis-legend reference-element="myMap"></arcgis-legend> 
+        </div> 
+     </aside>
+      <main>
+        <arcgis-map item-id="986bb361477347c0a5324e36015fd503" id="myMap" center="-107.0098, 37.2694" zoom="15">
+          <arcgis-popup slot="popup" dock-enabled position="bottom-left"></arcgis-popup>
+          <arcgis-zoom slot="top-left"></arcgis-zoom>
+          <arcgis-expand slot="top-right" expand-icon="measure-line" expand-tooltip="Measure Distance">
+          <arcgis-distance-measurement-2d></arcgis-distance-measurement-2d>
+          </arcgis-expand>
+          <arcgis-sketch id="rectSketch" creation-mode="single" style="display: none;"></arcgis-sketch>
+        </arcgis-map>
+        <button id="selectRectBtn" title="Click rectangle to count structures, highways, and local roads">
+          <span class="esri-icon-sketch-rectangle"></span> Count Features in Box
+        </button>
+      </main>
+        <script type="module">
+        const [GeoJSONLayer, GraphicsLayer, TileLayer] = await //wait for the libraries to load before using them
+          $arcgis.import(["@arcgis/core/layers/GeoJSONLayer.js",
+            "@arcgis/core/layers/GraphicsLayer.js",
+            "@arcgis/core/layers/TileLayer.js"
+        ]);
+
+        const viewElement = document.querySelector("arcgis-map");
+        await viewElement.viewOnReady();
+        const map = viewElement.map;
+        const view = viewElement.view;
+
+        const worldHillshade = new TileLayer({
+          url: 'https://services.arcgisonline.com/arcgis/rest/services/Elevation/World_Hillshade/MapServer',
+          title: "Terrain Hillshade (3DEP / World Elevation)",
+          blendMode: "multiply",
+          opacity: 0.6
+        });
+        map.add(worldHillshade, 0);
+
+        async function loadLiveUsgsStreamgages() {
+          const liveUrl =
+            'https://waterservices.usgs.gov/nwis/iv/?format=json&stateCd=co&parameterCd=00060,00065&siteStatus=active';
+          const nov1Url =
+            'https://waterservices.usgs.gov/nwis/iv/?format=json&stateCd=co&parameterCd=00060,00065&startDT=2026-11-01T00:00&endDT=2026-11-01T23:59';
+
+          try {
+            // Fetch live conditions and Nov 1, 2026 flood event data in parallel
+            const [liveRes, nov1Res] = await Promise.all([fetch(liveUrl), fetch(nov1Url)]);
+            if (!liveRes.ok) throw new Error(`Live USGS HTTP ${liveRes.status}`);
+
+            const liveData = await liveRes.json();
+            const nov1Data = nov1Res.ok ? await nov1Res.json() : { value: { timeSeries: [] } };
+
+            // 1. Extract peak Discharge & Gage Height on November 1, 2026 per station
+            const nov1Peaks = {};
+            for (const item of nov1Data.value.timeSeries) {
+              const id = item.sourceInfo.siteCode[0].value;
+              const param = item.variable.variableCode[0].value;
+              const readings = item.values[0]?.value || [];
+
+              if (!nov1Peaks[id]) {
+                nov1Peaks[id] = { maxDischarge: null, maxGageHeight: null };
+              }
+
+              for (const r of readings) {
+                const val = Number(r.value);
+                if (!Number.isNaN(val) && r.value !== "-999999") {
+                  if (param === "00060" && (nov1Peaks[id].maxDischarge === null || val > nov1Peaks[id].maxDischarge)) {
+                    nov1Peaks[id].maxDischarge = val;
+                  }
+                  if (param === "00065" && (nov1Peaks[id].maxGageHeight === null || val > nov1Peaks[id].maxGageHeight)) {
+                    nov1Peaks[id].maxGageHeight = val;
+                  }
+                }
+              }
+            }
+
+            // 2. Flatten live timeSeries array and attach Nov 1, 2026 flood metrics
+            const stations = {};
+            for (const item of liveData.value.timeSeries) {
+              const id = item.sourceInfo.siteCode[0].value;
+              const { longitude, latitude } = item.sourceInfo.geoLocation.geogLocation;
+              const param = item.variable.variableCode[0].value;
+              const reading = item.values[0]?.value[0]?.value;
+
+              if (!stations[id]) {
+                const peak = nov1Peaks[id] || {};
+                stations[id] = {
+                  type: "Feature",
+                  geometry: {
+                    type: "Point",
+                    coordinates: [Number(longitude), Number(latitude)]
+                  },
+                  properties: {
+                    siteCode: id,
+                    siteName: item.sourceInfo.siteName,
+                    discharge: "N/A",
+                    gageHeight: "N/A",
+                    nov1Discharge: peak.maxDischarge !== null && peak.maxDischarge !== undefined
+                      ? `${peak.maxDischarge.toLocaleString()} cfs`
+                      : "No data",
+                    nov1GageHeight: peak.maxGageHeight !== null && peak.maxGageHeight !== undefined
+                      ? `${peak.maxGageHeight.toFixed(2)} ft`
+                      : "No data",
+                    usgsUrl: `https://waterdata.usgs.gov/monitoring-location/USGS-${id}/`
+                  }
+                };
+              }
+
+              if (reading && reading !== "-999999") {
+                if (param === "00060") stations[id].properties.discharge = `${Number(reading).toLocaleString()} cfs`;
+                if (param === "00065") stations[id].properties.gageHeight = `${Number(reading).toFixed(2)} ft`;
+              }
+            }
+
+            // 3. Convert to GeoJSON Blob URL and render on map
+            const geojson = { type: "FeatureCollection", features: Object.values(stations) };
+            const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(geojson)], { type: "application/json" }));
+
+            const gagesLayer = new GeoJSONLayer({
+              url: blobUrl,
+              title: "Live USGS Streamgages (Colorado)",
+              renderer: {
+                type: "simple",
+                symbol: {
+                  type: "simple-marker",
+                  style: "diamond",
+                  color: [0, 255, 170, 0.95],
+                  size: 10,
+                  outline: { color: "black", width: 1 }
+                }
+              },
+              popupTemplate: {
+                title: "USGS Gage: {siteName}",
+                content: `
+                  <div style="font-size: 13px; line-height: 1.5;">
+                    <b>Station ID:</b> USGS-{siteCode}<br/>
+                    <b>Current Discharge (00060):</b> {discharge}<br/>
+                    <b>Current Gage Height (00065):</b> {gageHeight}<br/>
+
+                    <div style="margin: 10px 0; padding: 8px 10px; background-color: #fff3cd; border-left: 4px solid #d9534f; color: #333; border-radius: 3px;">
+                      <strong style="color: #b52b27;">Nov 1, 2026 Flood Event Peak</strong><br/>
+                      <b>Peak Discharge:</b> {nov1Discharge}<br/>
+                      <b>Peak Gage Height:</b> {nov1GageHeight}
+                    </div>
+
+                    <a href="{usgsUrl}" target="_blank" rel="noopener noreferrer" style="font-weight: 600; color: #0079c1;">
+                      View Live Hydrograph on USGS Water Data &rarr;
+                    </a>
+                  </div>
+                  `
+                }
+            });
+
+            map.add(gagesLayer);
+          } catch (err) {
+            console.error("Error loading USGS streamgages:", err);
+          }
+        }
+
+        loadLiveUsgsStreamgages();
+        
+        await map.loadAll();
+
+              let structuresLayer = null;
+              let highwaysLayer = null;
+              let localRoadsLayer = null;
+
+              for (const layer of map.allLayers.toArray()) {
+                if (layer.type !== "feature") continue;
+                await layer.load();
+
+                const title = (layer.title || "").trim().toLowerCase();
+                const fieldNames = (layer.fields || []).map((f) => f.name.toUpperCase());
+
+                if (title.includes("structure") || fieldNames.includes("OCC_CLS")) {
+                  structuresLayer = layer;
+                } else if (title === "highways" || title.includes("highway") || fieldNames.includes("ALIAS")) {
+                  highwaysLayer = layer;
+                } else if (title.includes("road") || fieldNames.includes("ROUTENAME")) {
+                  localRoadsLayer = layer;
+                }
+              }
+
+              const selectRectBtn = document.getElementById("selectRectBtn");
+              view.ui.add(selectRectBtn, "bottom-right");
+
+              const sketchLayer = new GraphicsLayer({ listMode: "hide" });
+              map.add(sketchLayer);
+
+              const sketchElement = document.getElementById("rectSketch");
+              const popupComponent = document.querySelector("arcgis-popup");
+              await sketchElement.componentOnReady();
+
+              sketchElement.layer = sketchLayer;
+
+              selectRectBtn.addEventListener("click", () => {
+                if (selectRectBtn.classList.contains("active")) {
+                  sketchElement.cancel();
+                  sketchLayer.removeAll();
+                  selectRectBtn.classList.remove("active");
+                } else {
+                  sketchLayer.removeAll();
+                  selectRectBtn.classList.add("active");
+                  sketchElement.create("rectangle");
+                }
+              });
+
+              async function queryLineStats(layer, rectGeometry) {
+                if (!layer) return { count: 0, meters: 0 };
+
+                const results = await layer.queryFeatures({
+                  geometry: rectGeometry,
+                  spatialRelationship: "intersects",
+                  outFields: ["*"],
+                  returnGeometry: false
+                });
+
+                let meters = 0;
+                for (const feature of results.features) {
+                  const attrs = feature.attributes;
+                  const segMeters = Number(attrs.Shape__Length ?? attrs.SHAPE__Length ?? attrs.SHAPE__LENGTH ?? 0);
+                  if (!Number.isNaN(segMeters)) {
+                    meters += segMeters;
+                  }
+                }
+
+                return { count: results.features.length, meters };
+              }
+
+              sketchElement.addEventListener("arcgisCreate", async (event) => {
+                const { state, graphic } = event.detail;
+
+                if (state === "cancel") {
+                  selectRectBtn.classList.remove("active");
+                  return;
+                }
+
+                if (state === "complete") {
+                  selectRectBtn.classList.remove("active");
+                  const rectGeometry = graphic.geometry;
+
+                  try {
+                    const [structureCount, highwayStats, localRoadStats] = await Promise.all([
+                      structuresLayer
+                        ? structuresLayer.queryFeatureCount({ geometry: rectGeometry, spatialRelationship: "intersects" })
+                        : 0,
+                      queryLineStats(highwaysLayer, rectGeometry),
+                      queryLineStats(localRoadsLayer, rectGeometry)
+                    ]);
+
+                    const totalSegments = highwayStats.count + localRoadStats.count;
+                    const totalMeters = highwayStats.meters + localRoadStats.meters;
+                    const totalFeet = totalMeters * 3.28084;
+                    const totalMiles = totalMeters / 1609.344;
+
+                    popupComponent.location = rectGeometry.extent.center;
+                    popupComponent.heading = "Selected Area Flood Impact Summary";
+                    popupComponent.content = `
+                      <div style="font-size: 13px; line-height: 1.6;">
+                      <b>At-Risk Structures:</b> ${structureCount.toLocaleString()}<br/>
+                      <b>At-Risk Highways:</b> ${highwayStats.count.toLocaleString()} (${Math.round(highwayStats.meters * 3.28084).toLocaleString()} ft)<br/>
+                      <b>At-Risk Local Roads:</b> ${localRoadStats.count.toLocaleString()} (${Math.round(localRoadStats.meters * 3.28084).toLocaleString()} ft)<br/>
+                      <hr style="border: 0; border-top: 1px solid #ddd; margin: 6px 0;" />
+                      <b>Total Road &amp; Highway Segments:</b> ${totalSegments.toLocaleString()}<br/>
+                      <b>Total Inundated Length:</b> ${Math.round(totalFeet).toLocaleString()} ft (${totalMiles.toFixed(2)} mi)
+                      </div>`;
+                    popupComponent.open = true;
+                    } catch (err) {
+                    console.error("Rectangle query failed:", err);
+            }
+          }
+        });
+        
+        </script>
+      <footer>
+        <p class="attribution-1">Data Sources: USGS 3DEP Elevation &amp; NHD, FEMA USA Structures, CDOT Highways, and Live USGS NWIS Streamgages</p>
+        <p class="attribution-2">Southwestern Colorado Flood Vulnerability Analysis (3.80m / 12.46 ft HAND Rise) — Pagosa Springs, CO</p>
+      </footer>
+    </div>
+  </BODY>
+</HTML>

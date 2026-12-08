@@ -1,0 +1,124 @@
+html, body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+.container { 
+ display: grid; 
+ height: 100vh; 
+ gap: 5px; 
+ grid-template-columns: 340px 1fr; 
+ grid-template-rows: 100px minmax(0, 1fr) 32px; 
+ grid-template-areas: 
+   "hd hd" 
+   "sd-l main"  
+   "ft ft"; 
+} 
+#selectRectBtn {
+  background-color: #ffffff;
+  color: #323232;
+  border: none;
+  padding: 8px 12px;
+  font-family: "Avenir Next", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#selectRectBtn:hover {
+  background-color: #f3f3f3;
+}
+
+#selectRectBtn.active {
+  background-color: #0079c1;
+  color: #ffffff;
+}
+header {
+  grid-area: hd;
+  width: 100%;
+  height: 100%;
+  margin: 0 auto;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+header img {
+  width: 70%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.sidebar-l { 
+  grid-area: sd-l; 
+  background: #f4f4f4; 
+  padding: 8px;
+  overflow-y: scroll !important;
+  min-height: 0; 
+  height: 100%; 
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px; 
+} 
+
+.sidebar-l-top { 
+  background: #f4f4f4; 
+  padding: 5px 0 12px 0;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #dcdcdc; 
+} 
+
+.sidebar-l-bottom { 
+  background: #f4f4f4; 
+  padding: 5px 0;
+} 
+
+.sidebar-l arcgis-layer-list,
+.sidebar-l arcgis-legend {
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  font-weight: normal;
+}
+
+main { grid-area: main; background: #ffffff; padding: 0; }
+
+footer {grid-area: ft; padding: 2px 8px; display: flex; flex-direction: column; align-items: flex-end;
+}
+
+footer .attribution-1 {
+  color: #a3a2a2;
+  font-size: 9px;         
+  font-style: italic;      
+  font-family: sans-serif;
+}
+
+footer .attribution-2 {
+  color: #a3a2a2;
+  font-size: 9px;         
+  font-style: italic;      
+  font-family: sans-serif;
+}
+
+main arcgis-map { width: 100%;height: 100%; display: block; padding: 5px;}
+
+@media (max-width: 768px) {
+    html, body {
+    overflow: auto;
+  }
+  .container {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    grid-template-areas: 
+      "hd"
+      "sd-l"
+      "main"
+      "ft";
+  }
+}
